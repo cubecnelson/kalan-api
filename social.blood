@@ -1,0 +1,285 @@
+namespace kalan_api
+
+// Friends, dish posts and recommendations. Health conditions are not stored.
+// Photo text is written from the menu flags. This demo does not call Gemini.
+
+@derive(Eq, Show, std.Json)
+pub struct Friend {
+    pub id: str
+    pub name: str
+    pub note: str
+    pub status: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Post {
+    pub id: str
+    pub author_id: str
+    pub author: str
+    pub place_id: str
+    pub dish: str
+    pub caption: str
+    pub description: str
+    pub published: bool
+    pub created_at: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Reco {
+    pub place_id: str
+    pub name: str
+    pub score: i64
+    pub label: str
+    pub dish: str
+    pub reason: str
+}
+
+@derive(std.Json)
+pub struct FriendIn {
+    pub name: str
+    pub note: str
+}
+
+@derive(std.Json)
+pub struct PostIn {
+    pub place_id: str
+    pub dish: str
+    pub caption: str
+    pub author: str
+}
+
+pub fn seed_friends() -> Vec<Friend> {
+    [
+        Friend { id: "f-lee", name: "李太", note: "女兒", status: "accepted" },
+        Friend { id: "f-chow", name: "周先生", note: "街坊", status: "accepted" },
+        Friend { id: "f-ng", name: "吳太", note: "老友記", status: "pending" },
+    ]
+}
+
+fn posted(id: str, author_id: str, author: str, place_id: str, dish_name: str, caption: str, day: str) -> Post {
+    let place = find_place(place_id)
+    let description = match place {
+        .Some(row) => describe_dish(row, dish_name) ?? ""
+        .None => ""
+    }
+    Post {
+        id: id.clone(),
+        author_id: author_id.clone(),
+        author: author.clone(),
+        place_id: place_id.clone(),
+        dish: dish_name.clone(),
+        caption: caption.clone(),
+        description,
+        published: true,
+        created_at: day.clone(),
+    }
+}
+
+pub fn seed_posts() -> Vec<Post> {
+    [
+        posted("p-1", "f-lee", "李太", "green-leaf", "蒸魚茸豆腐", "媽食得落，好軟。", "2026-12-20"),
+        posted("p-2", "f-lee", "李太", "cheung-sau", "蒸水蛋", "白粥配蒸蛋，湯另上。", "2026-12-18"),
+        posted("p-3", "f-chow", "周先生", "golden-hainan", "白切雞（醬另上）", "叫少飯，醬自己蘸。", "2026-12-11"),
+        posted("p-4", "f-chow", "周先生", "bo-lin-sweet", "芝麻糊", "好香，但好甜。", "2026-12-09"),
+    ]
+}
+
+pub fn describe_dish(place: Place, dish_name: str) -> Option<str> {
+    loop (i: u64 = 0) {
+        if i >= place.dishes.len() { break }
+        if place.dishes.get_cloned(i) is .Some(dish) {
+            if dish.name == dish_name { return .Some(render_description(place.name.clone(), dish)) }
+        }
+        continue(i + 1)
+    }
+    .None
+}
+
+fn render_description(place_name: str, dish: Dish) -> str {
+    let bits: Vec<str> = []
+    if dish.flags.contains(Flag.Soft) { bits.push("質地軟") }
+    if dish.flags.contains(Flag.Steamed) { bits.push("像是蒸的") }
+    if dish.flags.contains(Flag.LowSodium) { bits.push("醬不多") }
+    if dish.flags.contains(Flag.LowSugar) { bits.push("沒有甜醬") }
+    if dish.flags.contains(Flag.HighSugar) { bits.push("甜度高") }
+    if dish.flags.contains(Flag.Fried) { bits.push("外皮炸過") }
+    if dish.flags.contains(Flag.HighSodium) { bits.push("醬色偏深") }
+    if dish.flags.contains(Flag.HardTexture) { bits.push("質地偏硬") }
+    let look = if bits.len() == 0 { "一份家常小菜" } else { std.text.join(bits, "、") }
+    "相片裡是${place_name}的${dish.name}，${look}。${dish.note}這是畫面描述，不是營養檢測。"
+}
+
+pub fn build_friend(id: str, name: str, note: str) -> Friend fails { std.Malformed } {
+    let who = name.trim()
+    if who.len() == 0 { fail std.Malformed { at: 0 } }
+    let about = note.trim()
+    let label = if about.len() == 0 { "好友" } else { about }
+    Friend { id: id.clone(), name: who, note: label, status: "accepted" }
+}
+
+pub fn build_post(id: str, author: str, place_id: str, dish_name: str, caption: str, day: str) -> Post fails { std.NotFound, std.Malformed } {
+    if dish_name.trim().len() == 0 { fail std.Malformed { at: 0 } }
+    let place = find_place(place_id) ?? fail std.NotFound {}
+    let description = describe_dish(place, dish_name) ?? fail std.Malformed { at: 0 }
+    let who = author.trim()
+    let by = if who.len() == 0 { "我" } else { who }
+    Post {
+        id: id.clone(),
+        author_id: "me",
+        author: by,
+        place_id: place_id.clone(),
+        dish: dish_name.clone(),
+        caption: caption.trim(),
+        description,
+        published: true,
+        created_at: day.clone(),
+    }
+}
+
+fn accepted_ids(friends: Vec<Friend>) -> Vec<str> {
+    let ids: Vec<str> = []
+    loop (i: u64 = 0) {
+        if i >= friends.len() { break }
+        if friends.get_cloned(i) is .Some(friend) {
+            if friend.status == "accepted" { ids.push(friend.id) }
+        }
+        continue(i + 1)
+    }
+    ids
+}
+
+fn can_see(author_id: str, accepted: Vec<str>) -> bool {
+    author_id == "me" || accepted.contains(author_id)
+}
+
+pub fn visible_posts(friends: Vec<Friend>, posts: Vec<Post>) -> Vec<Post> {
+    let accepted = accepted_ids(friends)
+    let out: Vec<Post> = []
+    loop (i: u64 = 0) {
+        if i >= posts.len() { break }
+        if posts.get_cloned(i) is .Some(post) {
+            if post.published && can_see(post.author_id, accepted) { out.push(post) }
+        }
+        continue(i + 1)
+    }
+    out
+}
+
+fn posts_for(posts: Vec<Post>, place_id: str, accepted: Vec<str>) -> Vec<Post> {
+    let out: Vec<Post> = []
+    loop (i: u64 = 0) {
+        if i >= posts.len() { break }
+        if posts.get_cloned(i) is .Some(post) {
+            if post.published && post.place_id == place_id && can_see(post.author_id, accepted) {
+                out.push(post)
+            }
+        }
+        continue(i + 1)
+    }
+    out
+}
+
+fn author_line(posts: Vec<Post>) -> str {
+    let names: Vec<str> = []
+    loop (i: u64 = 0) {
+        if i >= posts.len() { break }
+        if posts.get_cloned(i) is .Some(post) {
+            if !names.contains(post.author) { names.push(post.author.clone()) }
+        }
+        continue(i + 1)
+    }
+    std.text.join(names, "、")
+}
+
+pub fn recommend(conds: Vec<Condition>, friends: Vec<Friend>, posts: Vec<Post>, reviews: Vec<Review>) -> Vec<Reco> {
+    let accepted = accepted_ids(friends)
+    let rows = catalog()
+    let out: Vec<Reco> = []
+    loop (i: u64 = 0) {
+        if i >= rows.len() { break }
+        if rows.get_cloned(i) is .Some(place) {
+            let shared = posts_for(posts, place.id, accepted)
+            if shared.len() > 0 {
+                let mine = reviews_for(reviews, place.id)
+                let scored = score_place(place, conds, mine)
+                if scored.score >= 50 {
+                    if shared.get_cloned(0) is .Some(post) {
+                        let names = author_line(shared)
+                        out.push(Reco {
+                            place_id: place.id.clone(),
+                            name: place.name.clone(),
+                            score: scored.score,
+                            label: scored.label.clone(),
+                            dish: post.dish.clone(),
+                            reason: "${names}分享過${post.dish}。適合度 ${scored.score}，${scored.label}。",
+                        })
+                    }
+                }
+            }
+        }
+        continue(i + 1)
+    }
+    out.sort_by { a, b => b.score.cmp(a.score) }
+    out
+}
+
+pub fn replace_friend(mut rows: Vec<Friend>, id: str, status: str) -> Option<Friend> {
+    let rebuilt: Vec<Friend> = []
+    let updated: Option<Friend> = .None
+    loop (i: u64 = 0) {
+        if i >= rows.len() { break }
+        if rows.get_cloned(i) is .Some(friend) {
+            if friend.id == id {
+                let next = Friend { id: friend.id.clone(), name: friend.name.clone(), note: friend.note.clone(), status: status.clone() }
+                updated = .Some(next.clone())
+                rebuilt.push(next)
+            } else {
+                rebuilt.push(friend)
+            }
+        }
+        continue(i + 1)
+    }
+    rows.clear()
+    loop (j: u64 = 0) {
+        if j >= rebuilt.len() { break }
+        if rebuilt.get_cloned(j) is .Some(friend) { rows.push(friend) }
+        continue(j + 1)
+    }
+    updated
+}
+
+pub fn drop_friend(mut rows: Vec<Friend>, id: str) -> bool {
+    let rebuilt: Vec<Friend> = []
+    let hit = false
+    loop (i: u64 = 0) {
+        if i >= rows.len() { break }
+        if rows.get_cloned(i) is .Some(friend) {
+            if friend.id == id { hit = true } else { rebuilt.push(friend) }
+        }
+        continue(i + 1)
+    }
+    rows.clear()
+    loop (j: u64 = 0) {
+        if j >= rebuilt.len() { break }
+        if rebuilt.get_cloned(j) is .Some(friend) { rows.push(friend) }
+        continue(j + 1)
+    }
+    hit
+}
+
+fn reco_ids(rows: Vec<Reco>) -> Vec<str> {
+    let ids: Vec<str> = []
+    loop (i: u64 = 0) {
+        if i >= rows.len() { break }
+        if rows.get_cloned(i) is .Some(row) { ids.push(row.place_id) }
+        continue(i + 1)
+    }
+    ids
+}
+
+test "friend shares stay inside the safe list" {
+    let rows = recommend(parse_conditions("hypertension,diabetes"), seed_friends(), seed_posts(), seed_reviews())
+    let ids = reco_ids(rows)
+    assert ids.contains("green-leaf")
+    assert !ids.contains("bo-lin-sweet")
+}

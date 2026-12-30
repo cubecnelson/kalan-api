@@ -32,6 +32,15 @@ KALAN_PORT=8091 blood run
 | POST | `/places/{id}/reviews` | 加一則營養評價（只在記憶體） |
 | POST | `/voice` | 把一句廣東話拆成搜尋條件 |
 | GET | `/guidance` | 依狀況給生活提示 |
+| GET | `/friends` | 好友 |
+| POST | `/friends` | 加好友。Body：`{"name","note"}` |
+| POST | `/friends/{id}/accept` | 接受請求 |
+| DELETE | `/friends/{id}` | 移除好友 |
+| GET | `/feed` | 好友看得到的菜式分享 |
+| POST | `/posts` | 分享菜式。Body：`{"place_id","dish","caption","author"}`。描述按餐牌旗標寫成，未呼叫 Gemini |
+| GET | `/recommendations?conditions=` | 好友分享過、而且適合度至少 50 的店 |
+
+好友和帖文只在記憶體。糖水舖即使有人分享，糖尿病條件下也不會出現在推介。
 
 狀況代碼：`hypertension` `diabetes` `dysphagia` `kidney` `heart` `gout`。  
 標籤：`lowSalt` `soft` `smallPortion` `vegetarian` `takeout`。  

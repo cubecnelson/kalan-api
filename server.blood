@@ -246,6 +246,23 @@ fn order_places(mut rows: Vec<PlaceOut>, sort: str) {
     rows.sort_by { a, b => if a.score != b.score { b.score.cmp(a.score) } else { a.distance_m.cmp(b.distance_m) } }
 }
 
+@derive(std.Json, Eq, Show)
+pub struct FriendList {
+    pub friends: Vec<Friend>
+}
+
+@derive(std.Json, Eq, Show)
+pub struct PostList {
+    pub posts: Vec<Post>
+}
+
+@derive(std.Json, Eq, Show)
+pub struct RecoList {
+    pub disclaimer: str
+    pub taste: str
+    pub places: Vec<Reco>
+}
+
 @derive(http.Api)
 pub service Site {
     @http.get(path: "/health")
@@ -270,10 +287,36 @@ pub service Site {
     @http.get(path: "/guidance")
     @http.query_struct(query)
     fn guidance(query: ConditionQuery) -> http.With<GuidanceOut>
+
+    @http.get(path: "/friends")
+    fn friends() -> http.With<FriendList>
+
+    @http.post(path: "/friends", status: 201)
+    @http.body(body)
+    fn add_friend(body: FriendIn) -> http.With<Friend> fails { std.Malformed }
+
+    @http.post(path: "/friends/{id}/accept")
+    fn accept_friend(id: str) -> http.With<Friend> fails { std.NotFound }
+
+    @http.delete(path: "/friends/{id}")
+    fn remove_friend(id: str) -> () fails { std.NotFound }
+
+    @http.get(path: "/feed")
+    fn feed() -> http.With<PostList>
+
+    @http.post(path: "/posts", status: 201)
+    @http.body(body)
+    fn add_post(body: PostIn) -> http.With<Post> fails { std.NotFound, std.Malformed }
+
+    @http.get(path: "/recommendations")
+    @http.query_struct(query)
+    fn recommendations(query: ConditionQuery) -> http.With<RecoList>
 }
 
 layer Site.Memory: Site needs { std.sys.Clock } {
     let reviews: std.sync.Shared<std.sync.Mutex<Vec<Review>>> = std.sync.Shared.new_mutex<Vec<Review>>(seed_reviews())
+    let friends: std.sync.Shared<std.sync.Mutex<Vec<Friend>>> = std.sync.Shared.new_mutex<Vec<Friend>>(seed_friends())
+    let posts: std.sync.Shared<std.sync.Mutex<Vec<Post>>> = std.sync.Shared.new_mutex<Vec<Post>>(seed_posts())
 
     fn health() -> http.With<HealthBody> {
         cors(HealthBody { ok: true, service: "kalan-api", version: "0.1.0", disclaimer: DISCLAIMER.clone() })
@@ -363,6 +406,60 @@ layer Site.Memory: Site needs { std.sys.Clock } {
         let tips = guidance_tips(parse_conditions(query.conditions))
         cors(GuidanceOut { disclaimer: DISCLAIMER.clone(), tips })
     }
+
+    fn friends() -> http.With<FriendList> {
+        let rows = std.sync.Shared.with_mutex(friends, { ns => ns.clone() })
+        cors(FriendList { friends: rows })
+    }
+
+    fn add_friend(body: FriendIn) -> http.With<Friend> fails { std.Malformed } {
+        let next = std.sync.Shared.with_mutex(friends, { ns => ns.len() + 1 })
+        let friend = build_friend("friend-${next}", body.name.clone(), body.note.clone())?
+        let stored = std.sync.Shared.with_mutex(friends, { mut ns =>
+            let row = friend.clone()
+            ns.push(row.clone())
+            row
+        })
+        created_cors(stored)
+    }
+
+    fn accept_friend(id: str) -> http.With<Friend> fails { std.NotFound } {
+        let updated = std.sync.Shared.with_mutex(friends, { mut ns => replace_friend(mut ns, id.clone(), "accepted") })
+        let friend = updated ?? fail std.NotFound {}
+        cors(friend)
+    }
+
+    fn remove_friend(id: str) -> () fails { std.NotFound } {
+        let hit = std.sync.Shared.with_mutex(friends, { mut ns => drop_friend(mut ns, id.clone()) })
+        if !hit { fail std.NotFound {} }
+    }
+
+    fn feed() -> http.With<PostList> {
+        let friend_rows = std.sync.Shared.with_mutex(friends, { ns => ns.clone() })
+        let post_rows = std.sync.Shared.with_mutex(posts, { ns => ns.clone() })
+        cors(PostList { posts: visible_posts(friend_rows, post_rows) })
+    }
+
+    fn add_post(body: PostIn) -> http.With<Post> fails { std.NotFound, std.Malformed } {
+        let day = hk_date()
+        let next = std.sync.Shared.with_mutex(posts, { ns => ns.len() + 1 })
+        let post = build_post("post-${next}", body.author.clone(), body.place_id.clone(), body.dish.clone(), body.caption.clone(), day)?
+        let stored = std.sync.Shared.with_mutex(posts, { mut ns =>
+            let row = post.clone()
+            ns.push(row.clone())
+            row
+        })
+        created_cors(stored)
+    }
+
+    fn recommendations(query: ConditionQuery) -> http.With<RecoList> {
+        let conds = parse_conditions(query.conditions)
+        let friend_rows = std.sync.Shared.with_mutex(friends, { ns => ns.clone() })
+        let post_rows = std.sync.Shared.with_mutex(posts, { ns => ns.clone() })
+        let review_rows = std.sync.Shared.with_mutex(reviews, { ns => ns.clone() })
+        let places = recommend(conds, friend_rows, post_rows, review_rows)
+        cors(RecoList { disclaimer: DISCLAIMER.clone(), taste: "只在適合度 50 分或以上的分享裡排序。", places })
+    }
 }
 
 priv fn has_id(rows: Vec<PlaceOut>, id: str) -> bool {
@@ -427,5 +524,38 @@ test "a review can be added and an unknown place is 404" {
         assert detail.body.reviews.len() == 3
         let bad = try api.add_review("green-leaf", ReviewIn { author: "測試", text: "   ", tags: [] })
         assert bad.is_err()
+    }
+}
+
+priv fn has_reco(rows: Vec<Reco>, id: str) -> bool {
+    loop (i: u64 = 0) {
+        if i >= rows.len() { break }
+        if rows.get_cloned(i) is .Some(row) {
+            if row.place_id == id { return true }
+        }
+        continue(i + 1)
+    }
+    false
+}
+
+test "friend shares recommend a safe place" {
+    provide { std.sys.Host, Site.Memory, Site.Http.App, http.Call.Loopback } {
+        let api = Site.Http.Client { base: "http://local" }
+        let rec = api.recommendations(ConditionQuery { conditions: "hypertension,diabetes" })?
+        assert has_reco(rec.body.places, "green-leaf")
+        assert !has_reco(rec.body.places, "bo-lin-sweet")
+        let added = api.add_friend(FriendIn { name: "陳小姐", note: "鄰居" })?
+        assert added.status == 201
+        assert added.body.status == "accepted"
+        let accepted = api.accept_friend("f-ng")?
+        assert accepted.body.status == "accepted"
+        let _gone = api.remove_friend("f-ng")?
+        let friends = api.friends()?
+        assert friends.body.friends.len() == 3
+        let post = api.add_post(PostIn { place_id: "cheung-sau", dish: "蒸水蛋", caption: "今日好軟", author: "陳淑芬" })?
+        assert post.status == 201
+        assert post.body.description.contains("蒸水蛋")
+        let feed = api.feed()?
+        assert feed.body.posts.len() == 5
     }
 }
