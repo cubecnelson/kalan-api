@@ -1,0 +1,651 @@
+namespace kalan_api
+
+// Suitability scoring for the Kalan demo. Conditions are request input only.
+// This service does not store a medical profile.
+
+pub const DISCLAIMER: str = "Kalan 是健康生活小幫手，不是醫療器材，亦不能取代醫生或註冊營養師的意見。"
+
+@derive(Copy, Eq, Show)
+pub enum Condition {
+    Hypertension
+    Diabetes
+    Dysphagia
+    Kidney
+    Heart
+    Gout
+}
+
+@derive(Copy, Eq, Show)
+pub enum Tag {
+    LowSalt
+    Soft
+    SmallPortion
+    Vegetarian
+    Takeout
+}
+
+@derive(Copy, Eq, Show)
+pub enum ReviewTag {
+    LowSalt
+    Soft
+    SmallPortion
+    EasySwallow
+    LowSugar
+    ClearSoup
+    Vegetarian
+}
+
+@derive(Copy, Eq, Show)
+pub enum Flag {
+    HighSodium
+    HighSugar
+    HardTexture
+    HighPotassium
+    HighPurine
+    Fried
+    Soft
+    LowSodium
+    LowSugar
+    Steamed
+}
+
+@derive(Eq, Show)
+pub struct Dish {
+    pub name: str
+    pub flags: Vec<Flag>
+    pub note: str
+}
+
+@derive(Eq, Show)
+pub struct Place {
+    pub id: str
+    pub name: str
+    pub mark: str
+    pub area: str
+    pub address: str
+    pub cuisine: str
+    pub distance_m: u64
+    pub rating_x10: u64
+    pub review_count: u64
+    pub open_min: u64
+    pub close_min: u64
+    pub hours: str
+    pub price: str
+    pub tags: Vec<Tag>
+    pub blurb: str
+    pub dishes: Vec<Dish>
+}
+
+@derive(Eq, Show)
+pub struct Review {
+    pub id: str
+    pub place_id: str
+    pub author: str
+    pub tags: Vec<ReviewTag>
+    pub text: str
+    pub created_at: str
+}
+
+@derive(Eq, Show)
+pub struct Score {
+    pub score: i64
+    pub label: str
+    pub good: Vec<str>
+    pub watch: Vec<str>
+}
+
+pub fn condition_code(c: Condition) -> str {
+    match c {
+        Condition.Hypertension => "hypertension"
+        Condition.Diabetes => "diabetes"
+        Condition.Dysphagia => "dysphagia"
+        Condition.Kidney => "kidney"
+        Condition.Heart => "heart"
+        Condition.Gout => "gout"
+    }
+}
+
+pub fn condition_tip(c: Condition) -> str {
+    match c {
+        Condition.Hypertension => "少醬汁和加工肉，奶茶先暫停。蒸、灼、白粥優先。"
+        Condition.Diabetes => "糖水和加糖飲品先不要。主食食七分，蔬菜和蛋白質先行。"
+        Condition.Dysphagia => "選粥、蒸蛋、嫩豆腐和去骨魚。避開脆炸、碎骨和筋。"
+        Condition.Kidney => "湯水留心鈉和鉀，叫湯渣分開。請再跟營養師的個別建議。"
+        Condition.Heart => "少油炸、少肥肉、少醃味。蒸和煮比較輕。"
+        Condition.Gout => "少內臟、少濃肉湯、少甜飲。水分限制請先問醫生。"
+    }
+}
+
+pub fn tag_code(t: Tag) -> str {
+    match t {
+        Tag.LowSalt => "lowSalt"
+        Tag.Soft => "soft"
+        Tag.SmallPortion => "smallPortion"
+        Tag.Vegetarian => "vegetarian"
+        Tag.Takeout => "takeout"
+    }
+}
+
+pub fn review_tag_code(t: ReviewTag) -> str {
+    match t {
+        ReviewTag.LowSalt => "lowSalt"
+        ReviewTag.Soft => "soft"
+        ReviewTag.SmallPortion => "smallPortion"
+        ReviewTag.EasySwallow => "easySwallow"
+        ReviewTag.LowSugar => "lowSugar"
+        ReviewTag.ClearSoup => "clearSoup"
+        ReviewTag.Vegetarian => "vegetarian"
+    }
+}
+
+pub fn flag_code(f: Flag) -> str {
+    match f {
+        Flag.HighSodium => "highSodium"
+        Flag.HighSugar => "highSugar"
+        Flag.HardTexture => "hardTexture"
+        Flag.HighPotassium => "highPotassium"
+        Flag.HighPurine => "highPurine"
+        Flag.Fried => "fried"
+        Flag.Soft => "soft"
+        Flag.LowSodium => "lowSodium"
+        Flag.LowSugar => "lowSugar"
+        Flag.Steamed => "steamed"
+    }
+}
+
+pub fn parse_condition(s: str) -> Option<Condition> {
+    if s == "hypertension" { return .Some(Condition.Hypertension) }
+    if s == "diabetes" { return .Some(Condition.Diabetes) }
+    if s == "dysphagia" { return .Some(Condition.Dysphagia) }
+    if s == "kidney" { return .Some(Condition.Kidney) }
+    if s == "heart" { return .Some(Condition.Heart) }
+    if s == "gout" { return .Some(Condition.Gout) }
+    .None
+}
+
+pub fn parse_tag(s: str) -> Option<Tag> {
+    if s == "lowSalt" { return .Some(Tag.LowSalt) }
+    if s == "soft" { return .Some(Tag.Soft) }
+    if s == "smallPortion" { return .Some(Tag.SmallPortion) }
+    if s == "vegetarian" { return .Some(Tag.Vegetarian) }
+    if s == "takeout" { return .Some(Tag.Takeout) }
+    .None
+}
+
+pub fn parse_review_tag(s: str) -> Option<ReviewTag> {
+    if s == "lowSalt" { return .Some(ReviewTag.LowSalt) }
+    if s == "soft" { return .Some(ReviewTag.Soft) }
+    if s == "smallPortion" { return .Some(ReviewTag.SmallPortion) }
+    if s == "easySwallow" { return .Some(ReviewTag.EasySwallow) }
+    if s == "lowSugar" { return .Some(ReviewTag.LowSugar) }
+    if s == "clearSoup" { return .Some(ReviewTag.ClearSoup) }
+    if s == "vegetarian" { return .Some(ReviewTag.Vegetarian) }
+    .None
+}
+
+pub fn parse_conditions(raw: str) -> Vec<Condition> {
+    let out: Vec<Condition> = []
+    if raw.trim().len() == 0 { return out }
+    let parts = raw.split(",")
+    for part in parts {
+        let code = part.trim()
+        if code.len() == 0 { continue }
+        if parse_condition(code) is .Some(c) {
+            if !out.contains(c) { out.push(c) }
+        }
+    }
+    out
+}
+
+pub fn parse_tags(raw: str) -> Vec<Tag> {
+    let out: Vec<Tag> = []
+    if raw.trim().len() == 0 { return out }
+    let parts = raw.split(",")
+    for part in parts {
+        let code = part.trim()
+        if code.len() == 0 { continue }
+        if parse_tag(code) is .Some(t) {
+            if !out.contains(t) { out.push(t) }
+        }
+    }
+    out
+}
+
+pub fn has_condition(ids: Vec<Condition>, c: Condition) -> bool {
+    ids.contains(c)
+}
+
+pub fn rating_text(x10: u64) -> str {
+    let whole = x10 / 10
+    let frac = x10 % 10
+    "${whole}.${frac}"
+}
+
+pub fn walk_minutes(distance_m: u64) -> u64 {
+    let rounded = (distance_m + 40) / 80
+    if rounded < 1 { 1 } else if rounded > 999 { 999 } else { rounded }
+}
+
+pub fn is_open_at(place: Place, mins: u64) -> bool {
+    mins >= place.open_min && mins < place.close_min
+}
+
+fn count_flag(place: Place, flag: Flag) -> u64 {
+    let n: u64 = 0
+    loop (i: u64 = 0) {
+        if i >= place.dishes.len() { break }
+        let view = place.dishes.get_view(i)
+        if view is .None { break }
+        let .Some(dish) = view else { break }
+        if dish.flags.contains(flag) { n += 1 }
+        continue(i + 1)
+    }
+    n
+}
+
+fn named(place: Place, flag: Flag) -> str {
+    let names: Vec<str> = []
+    loop (i: u64 = 0) {
+        if i >= place.dishes.len() { break }
+        if place.dishes.get_cloned(i) is .Some(dish) {
+            if dish.flags.contains(flag) { names.push(dish.name) }
+        }
+        continue(i + 1)
+    }
+    if names.len() == 0 { return "" }
+    if names.len() <= 2 { return std.text.join(names, "、") }
+    let head = names.slice(0, 2)
+    let text = std.text.join(head, "、")
+    text.push("等")
+    text
+}
+
+fn tag_count(reviews: Vec<Review>, tag: ReviewTag) -> u64 {
+    let n: u64 = 0
+    loop (i: u64 = 0) {
+        if i >= reviews.len() { break }
+        let view = reviews.get_view(i)
+        if view is .None { break }
+        let .Some(review) = view else { break }
+        if review.tags.contains(tag) { n += 1 }
+        continue(i + 1)
+    }
+    n
+}
+
+fn push_unique(mut items: Vec<str>, text: str) {
+    if text.len() == 0 { return }
+    if !items.contains(text) { items.push(text.clone()) }
+}
+
+fn take3(items: Vec<str>) -> Vec<str> {
+    if items.len() <= 3 { return items.clone() }
+    items.slice(0, 3)
+}
+
+pub fn score_label(score: i64) -> str {
+    if score >= 85 { "非常適合" }
+    else if score >= 70 { "大致適合" }
+    else if score >= 50 { "要揀餸" }
+    else { "建議謹慎" }
+}
+
+pub fn score_place(place: Place, conds: Vec<Condition>, reviews: Vec<Review>) -> Score {
+    let score: i64 = 68
+    let good: Vec<str> = []
+    let watch: Vec<str> = []
+    if conds.len() == 0 {
+        let bonus = ((place.rating_x10 * 4) + 5) / 10
+        score = 58 + bonus.to_i64()
+        push_unique(mut good, "未設定健康狀況，先按餐牌和街坊評價參考")
+    }
+    if has_condition(conds, Condition.Hypertension) {
+        if place.tags.contains(Tag.LowSalt) {
+            score += 10
+            push_unique(mut good, "餐牌有低鹽方向")
+        } else if tag_count(reviews, ReviewTag.LowSalt) > 0 {
+            score += 6
+            push_unique(mut good, "街坊提到可以少鹽")
+        }
+        let salty = count_flag(place, Flag.HighSodium)
+        if salty > 0 {
+            if salty >= 2 { score -= 22 } else { score -= 12 }
+            push_unique(mut watch, "${named(place, Flag.HighSodium)}鈉偏高，血壓高要少選")
+        } else {
+            score += 4
+            push_unique(mut good, "餐牌未見明顯高鈉招牌")
+        }
+    }
+    if has_condition(conds, Condition.Diabetes) {
+        let sweet = count_flag(place, Flag.HighSugar)
+        if sweet > 0 {
+            let heavy = place.cuisine.contains("糖水") || sweet >= 2
+            if heavy { score -= 26 } else { score -= 12 }
+            push_unique(mut watch, "${named(place, Flag.HighSugar)}糖分較高")
+        } else {
+            score += 8
+            push_unique(mut good, "少甜品糖水，對血糖較友好")
+        }
+        if place.tags.contains(Tag.SmallPortion) {
+            score += 4
+            push_unique(mut good, "有小份，方便控制主食")
+        }
+    }
+    if has_condition(conds, Condition.Dysphagia) {
+        if place.tags.contains(Tag.Soft) || count_flag(place, Flag.Soft) > 0 {
+            score += 14
+            push_unique(mut good, "有粥、蒸蛋或嫩豆腐等軟質地")
+        } else {
+            score -= 20
+            push_unique(mut watch, "軟餐選擇不明顯，吞嚥困難要再問店員")
+        }
+        if count_flag(place, Flag.HardTexture) > 0 || count_flag(place, Flag.Fried) > 0 {
+            score -= 8
+            push_unique(mut watch, "有脆炸或硬身食品，要注意")
+        }
+    }
+    if has_condition(conds, Condition.Kidney) {
+        if count_flag(place, Flag.HighSodium) > 0 || count_flag(place, Flag.HighPotassium) > 0 {
+            score -= 12
+            push_unique(mut watch, "湯和醬可能鈉或鉀偏高，腎病宜再問店員")
+        }
+        if place.tags.contains(Tag.LowSalt) {
+            score += 8
+            push_unique(mut good, "低鹽方向較貼近一般腎病飲食原則")
+        }
+    }
+    if has_condition(conds, Condition.Heart) {
+        if count_flag(place, Flag.Fried) > 0 || count_flag(place, Flag.HighSodium) > 0 {
+            score -= 12
+            push_unique(mut watch, "油炸或高鹽菜式對心臟負擔較大")
+        } else {
+            score += 6
+            push_unique(mut good, "以蒸煮為主，對心臟較輕")
+        }
+    }
+    if has_condition(conds, Condition.Gout) {
+        if count_flag(place, Flag.HighPurine) > 0 {
+            score -= 16
+            let listed = named(place, Flag.HighPurine)
+            let what = if listed.len() == 0 { "部分湯品" } else { listed }
+            push_unique(mut watch, "${what}普林偏高，痛風期要避開")
+        } else {
+            score += 5
+            push_unique(mut good, "未見明顯高普林招牌")
+        }
+    }
+    let positive = tag_count(reviews, ReviewTag.LowSalt) + tag_count(reviews, ReviewTag.Soft) + tag_count(reviews, ReviewTag.LowSugar) + tag_count(reviews, ReviewTag.SmallPortion) + tag_count(reviews, ReviewTag.EasySwallow)
+    if positive >= 3 {
+        score += 4
+        push_unique(mut good, "街坊營養評價偏正面")
+    }
+    let clamped = std.num.clamp(score, 18, 96)
+    Score { score: clamped, label: score_label(clamped), good: take3(good), watch: take3(watch) }
+}
+
+pub fn community_points(review: Review) -> i64 {
+    if review.tags.len() == 0 { return 32 }
+    let raw = 40 + review.tags.len().to_i64() * 18
+    std.num.clamp(raw, 0, 96)
+}
+
+pub fn community_score(reviews: Vec<Review>) -> Option<i64> {
+    if reviews.len() == 0 { return .None }
+    let total: i64 = 0
+    loop (i: u64 = 0) {
+        if i >= reviews.len() { break }
+        let view = reviews.get_view(i)
+        if view is .None { break }
+        let .Some(review) = view else { break }
+        total += community_points(review)
+        continue(i + 1)
+    }
+    let n = reviews.len().to_i64()
+    let avg = (total + n / 2) / n
+    .Some(avg)
+}
+
+pub fn low_sugar_ok(place: Place) -> bool {
+    count_flag(place, Flag.HighSugar) < 2 && !place.cuisine.contains("糖水")
+}
+
+pub fn dish_avoid(place: Place, dish_index: u64, conds: Vec<Condition>) -> bool {
+    if conds.len() == 0 { return false }
+    let view = place.dishes.get_view(dish_index)
+    if view is .None { return false }
+    let .Some(dish) = view else { return false }
+    if has_condition(conds, Condition.Hypertension) && dish.flags.contains(Flag.HighSodium) { return true }
+    if has_condition(conds, Condition.Diabetes) && dish.flags.contains(Flag.HighSugar) { return true }
+    if has_condition(conds, Condition.Dysphagia) && (dish.flags.contains(Flag.HardTexture) || dish.flags.contains(Flag.Fried)) { return true }
+    if has_condition(conds, Condition.Kidney) && (dish.flags.contains(Flag.HighSodium) || dish.flags.contains(Flag.HighPotassium)) { return true }
+    if has_condition(conds, Condition.Heart) && (dish.flags.contains(Flag.Fried) || dish.flags.contains(Flag.HighSodium)) { return true }
+    if has_condition(conds, Condition.Gout) && dish.flags.contains(Flag.HighPurine) { return true }
+    false
+}
+
+@derive(Eq, Show)
+pub struct Speech {
+    pub query: str
+    pub tags: Vec<Tag>
+    pub low_sugar: bool
+    pub reply: str
+}
+
+pub fn interpret(text: str) -> Speech {
+    let tags: Vec<Tag> = []
+    let low_sugar = false
+    let query = ""
+    if text.contains("低鹽") || text.contains("少鹽") || text.contains("高血壓") || text.contains("血壓") {
+        tags.push(Tag.LowSalt)
+    }
+    if text.contains("軟") || text.contains("粥") || text.contains("吞嚥") || text.contains("易吞") || text.contains("蒸蛋") {
+        tags.push(Tag.Soft)
+    }
+    if text.contains("小份") || text.contains("份量") {
+        tags.push(Tag.SmallPortion)
+    }
+    if text.contains("素") { tags.push(Tag.Vegetarian) }
+    if text.contains("外賣") || text.contains("打包") { tags.push(Tag.Takeout) }
+    if text.contains("糖") || text.contains("甜") { low_sugar = true }
+    if text.contains("魚湯") { query = "魚湯" }
+    else if text.contains("米線") { query = "米線" }
+    else if text.contains("海南雞") { query = "海南雞" }
+    else if text.contains("糖水") { query = "糖水" }
+    else if text.contains("茶餐廳") { query = "茶餐廳" }
+    else if text.contains("蒸") { query = "蒸" }
+    else if text.contains("粥") { query = "粥" }
+    else if text.contains("雞") { query = "雞" }
+    let hit = tags.len() > 0 || low_sugar || query.len() > 0
+    let reply = if hit { "幫你搵緊適合嘅選擇。" } else { "我未聽清楚條件，先顯示全部附近餐廳。" }
+    Speech { query, tags, low_sugar, reply }
+}
+
+fn dish(name: str, flags: Vec<Flag>, note: str) -> Dish {
+    Dish { name: name.clone(), flags: flags.clone(), note: note.clone() }
+}
+
+fn place_row(id: str, name: str, mark: str, area: str, address: str, cuisine: str, distance_m: u64, rating_x10: u64, review_count: u64, open_min: u64, close_min: u64, hours: str, price: str, tags: Vec<Tag>, blurb: str, dishes: Vec<Dish>) -> Place {
+    Place {
+        id: id.clone(),
+        name: name.clone(),
+        mark: mark.clone(),
+        area: area.clone(),
+        address: address.clone(),
+        cuisine: cuisine.clone(),
+        distance_m,
+        rating_x10,
+        review_count,
+        open_min,
+        close_min,
+        hours: hours.clone(),
+        price: price.clone(),
+        tags: tags.clone(),
+        blurb: blurb.clone(),
+        dishes: dishes.clone(),
+    }
+}
+
+pub fn catalog() -> Vec<Place> {
+    [
+        place_row("wing-lok", "康樂冰室", "茶", "將軍澳", "將軍澳唐俊街 12 號", "茶餐廳", 280, 41, 860, 7 * 60, 18 * 60, "07:00–18:00", "人均約 70 元", [Tag.Takeout], "傳統茶餐廳，全日早餐和奶茶出名。醬汁和飲品多數偏甜、偏鹹。", [
+            dish("凍奶茶", [Flag.HighSugar], "預設加糖，要少甜請先講。"),
+            dish("火腿通粉", [Flag.HighSodium], "火腿和醬都偏鹹。"),
+            dish("餐蛋公仔麵", [Flag.HighSodium], "湯底鹹，不建議喝完。"),
+            dish("白灼菜心", [Flag.Steamed, Flag.LowSodium], "相對清淡，可以單點。"),
+        ]),
+        place_row("cheung-sau", "長壽粥品", "粥", "坑口", "坑口明德邨街市 2 樓", "粥品", 420, 45, 540, 6 * 60 + 30, 21 * 60 + 30, "06:30–21:30", "人均約 45 元", [Tag.LowSalt, Tag.Soft, Tag.SmallPortion, Tag.Takeout], "以白粥和蒸蛋為主。湯底可以另上，店員肯跟少鹽。", [
+            dish("白粥配菜心", [Flag.LowSodium, Flag.Soft], "質地綿，適合慢慢吃。"),
+            dish("蒸水蛋", [Flag.Soft, Flag.LowSodium, Flag.Steamed], "嫩滑，幾乎不用嚼。"),
+            dish("皮蛋瘦肉粥", [Flag.HighSodium], "皮蛋和肉碎都偏鹹。"),
+            dish("油條", [Flag.Fried, Flag.HardTexture], "脆、油，吞嚥困難不宜。"),
+        ]),
+        place_row("green-leaf", "綠葉健康飯堂", "葉", "寶寧", "將軍澳寶寧路 2 號", "家常小菜", 860, 43, 210, 11 * 60, 20 * 60, "11:00–20:00", "人均約 80 元", [Tag.LowSalt, Tag.Soft, Tag.SmallPortion, Tag.Takeout], "醫院附近的小飯堂，主打少鹽少油。有軟餐和小份飯。", [
+            dish("蒸魚茸豆腐", [Flag.Soft, Flag.LowSodium, Flag.Steamed], "去骨，質地軟。"),
+            dish("白灼時蔬", [Flag.Steamed, Flag.LowSodium], "醬另上。"),
+            dish("蒸蛋羹", [Flag.Soft, Flag.LowSodium, Flag.LowSugar, Flag.Steamed], "無糖，滑。"),
+            dish("清蒸肉餅", [Flag.Steamed, Flag.LowSodium], "未加濃醬。"),
+        ]),
+        place_row("harbour-steam", "海港蒸氣小廚", "蒸", "日出康城", "日出康城康城路 1 號", "蒸氣粵菜", 1400, 44, 980, 11 * 60, 22 * 60, "11:00–22:00", "人均約 120 元", [Tag.SmallPortion], "蒸籠為主。點心醬可以分開要，甜點要自己避開。", [
+            dish("時菜蒸魚", [Flag.Steamed, Flag.LowSodium], "魚肉嫩，叫店員少淋醬。"),
+            dish("蒸水蛋", [Flag.Soft, Flag.LowSodium, Flag.Steamed], "質地軟。"),
+            dish("蝦餃", [Flag.Steamed], "有鹹味，不要再蘸很多醬油。"),
+            dish("馬拉糕", [Flag.HighSugar, Flag.Soft], "甜點，血糖高要少。"),
+        ]),
+        place_row("bo-lin-sweet", "寶琳糖水", "糖", "寶琳", "寶琳港鐵站 B 出口", "糖水", 1900, 46, 1200, 12 * 60, 23 * 60, "12:00–23:00", "人均約 40 元", [Tag.Takeout, Tag.Soft], "經典糖水舖，甜度高，質地多數軟。有一款無糖豆腐花，要開口問。", [
+            dish("芝麻糊", [Flag.HighSugar, Flag.Soft], "很甜，也很稠。"),
+            dish("楊枝甘露", [Flag.HighSugar], "含糖漿和椰奶。"),
+            dish("燉蛋白", [Flag.Soft, Flag.HighSugar], "軟，但有糖。"),
+            dish("無糖豆腐花", [Flag.Soft, Flag.LowSugar], "要指定無糖，不是每更都有。"),
+        ]),
+        place_row("tsui-yuen", "翠園素食", "素", "將軍澳中心", "將軍澳中心地下 G12", "素菜", 650, 42, 430, 11 * 60, 21 * 60, "11:00–21:00", "人均約 90 元", [Tag.Vegetarian, Tag.Takeout], "素菜選擇多。仿肉菜式用醬較多，清炒菜相對清淡。", [
+            dish("羅漢齋", [Flag.HighSodium], "醬色重，鈉偏高。"),
+            dish("清炒白菜", [Flag.LowSodium], "少醬時比較適合。"),
+            dish("素魚柳", [Flag.Fried], "外皮脆，吞嚥要留意。"),
+            dish("芒果布甸", [Flag.HighSugar], "甜品。"),
+        ]),
+        place_row("fish-noodle", "鮮味魚湯米線", "魚", "調景嶺", "調景嶺彩明街 8 號", "米線", 2100, 40, 300, 7 * 60, 20 * 60 + 30, "07:00–20:30", "人均約 55 元", [Tag.Takeout], "魚湯鮮，但湯底濃。可以要求湯另上，只吃麵和菜。", [
+            dish("清魚湯米線", [Flag.HighPurine, Flag.HighSodium], "濃湯，痛風和腎病要小心。"),
+            dish("湯另上配菜心", [Flag.LowSodium], "較可控。"),
+            dish("蒸魚塊", [Flag.Steamed, Flag.Soft, Flag.LowSodium], "去骨要再確認。"),
+            dish("炸釀茄子", [Flag.Fried, Flag.HardTexture], "油炸，質地偏韌。"),
+        ]),
+        place_row("golden-hainan", "金鳳海南雞", "雞", "坑口", "坑口培成路 18 號", "海南雞", 510, 43, 760, 10 * 60 + 30, 21 * 60, "10:30–21:00", "人均約 75 元", [Tag.SmallPortion, Tag.Takeout], "雞飯為主。醬汁鹹，白切雞可以醬另上，並叫少飯。", [
+            dish("白切雞（醬另上）", [Flag.Steamed, Flag.LowSodium], "自己決定蘸多少。"),
+            dish("標準雞飯", [Flag.HighSodium], "醬和飯量都偏多。"),
+            dish("例湯", [Flag.HighPurine, Flag.HighSodium], "濃，痛風不宜。"),
+            dish("少飯套餐", [], "主食較可控。"),
+        ]),
+    ]
+}
+
+pub fn seed_reviews() -> Vec<Review> {
+    [
+        Review { id: "seed-1", place_id: "cheung-sau", author: "李太 · 照顧者", tags: [ReviewTag.LowSalt, ReviewTag.Soft, ReviewTag.ClearSoup], text: "媽媽點了白粥和蒸蛋，湯另外上。店員願意少鹽，份量也不誇張。", created_at: "2026-11-02" },
+        Review { id: "seed-2", place_id: "cheung-sau", author: "周先生", tags: [ReviewTag.Soft, ReviewTag.SmallPortion], text: "白粥夠綿。皮蛋瘦肉粥偏鹹，血壓高就不要了。", created_at: "2026-10-18" },
+        Review { id: "seed-3", place_id: "green-leaf", author: "社工阿敏", tags: [ReviewTag.LowSalt, ReviewTag.Soft, ReviewTag.SmallPortion, ReviewTag.EasySwallow], text: "醫院附近。蒸魚茸豆腐很軟、少油，適合剛出院、要吃軟的長輩。", created_at: "2026-12-06" },
+        Review { id: "seed-4", place_id: "green-leaf", author: "陳先生 · 照顧者", tags: [ReviewTag.LowSalt, ReviewTag.LowSugar], text: "有小份飯。白灼菜和蒸蛋很合適，醬可以完全不要。", created_at: "2026-09-21" },
+        Review { id: "seed-5", place_id: "harbour-steam", author: "黃女士", tags: [ReviewTag.SmallPortion, ReviewTag.ClearSoup], text: "蒸魚新鮮，醬汁可以分開。蝦餃仍有鹹味，不要蘸太多醬油。", created_at: "2026-11-28" },
+        Review { id: "seed-6", place_id: "wing-lok", author: "張太", tags: [], text: "奶茶很甜，通粉很鹹。如果只點白灼菜心還可以，不建議作為血壓或血糖高的日常選擇。", created_at: "2026-08-14" },
+        Review { id: "seed-7", place_id: "bo-lin-sweet", author: "林婆婆", tags: [ReviewTag.Soft], text: "芝麻糊很軟，但很甜。有無糖豆腐花，要開口問，不是每碗都無糖。", created_at: "2026-12-12" },
+        Review { id: "seed-8", place_id: "tsui-yuen", author: "何先生", tags: [ReviewTag.Vegetarian], text: "素菜多。羅漢齋偏鹹，清炒白菜比較清淡，可以外賣。", created_at: "2026-10-03" },
+        Review { id: "seed-9", place_id: "fish-noodle", author: "吳太 · 照顧者", tags: [ReviewTag.ClearSoup], text: "魚湯鮮，但很濃。叫了湯另上，配菜心，爸爸比較吃得下。", created_at: "2026-07-19" },
+        Review { id: "seed-10", place_id: "golden-hainan", author: "馬先生", tags: [ReviewTag.SmallPortion], text: "白切雞可以醬另上，叫少飯。例湯不要，對痛風不友好。", created_at: "2026-11-09" },
+    ]
+}
+
+pub fn find_place(id: str) -> Option<Place> {
+    let rows = catalog()
+    loop (i: u64 = 0) {
+        if i >= rows.len() { break }
+        if rows.get_cloned(i) is .Some(place) {
+            if place.id == id { return .Some(place) }
+        }
+        continue(i + 1)
+    }
+    .None
+}
+
+pub fn reviews_for(all: Vec<Review>, place_id: str) -> Vec<Review> {
+    let out: Vec<Review> = []
+    loop (i: u64 = 0) {
+        if i >= all.len() { break }
+        if all.get_cloned(i) is .Some(review) {
+            if review.place_id == place_id { out.push(review) }
+        }
+        continue(i + 1)
+    }
+    out
+}
+
+pub fn guidance_tips(conds: Vec<Condition>) -> Vec<str> {
+    if conds.len() == 0 {
+        return ["未選擇健康狀況。可先看附近餐廳，加上狀況後提示會更貼身。"]
+    }
+    let tips: Vec<str> = []
+    let order: Vec<Condition> = [Condition.Hypertension, Condition.Diabetes, Condition.Dysphagia, Condition.Kidney, Condition.Heart, Condition.Gout]
+    loop (i: u64 = 0) {
+        if i >= order.len() { break }
+        if order.get_cloned(i) is .Some(c) {
+            if conds.contains(c) { tips.push(condition_tip(c)) }
+        }
+        continue(i + 1)
+    }
+    tips
+}
+
+pub fn blob_has(place: Place, q: str) -> bool {
+    if q.len() == 0 { return true }
+    if place.name.contains(q) || place.area.contains(q) || place.address.contains(q) || place.cuisine.contains(q) || place.blurb.contains(q) {
+        return true
+    }
+    loop (i: u64 = 0) {
+        if i >= place.dishes.len() { break }
+        let view = place.dishes.get_view(i)
+        if view is .None { break }
+        let .Some(dish) = view else { break }
+        if dish.name.contains(q) { return true }
+        continue(i + 1)
+    }
+    false
+}
+
+pub fn place_matches(place: Place, q: str, tags: Vec<Tag>, low_sugar: bool) -> bool {
+    if !blob_has(place, q) { return false }
+    loop (i: u64 = 0) {
+        if i >= tags.len() { break }
+        let view = tags.get_view(i)
+        if view is .None { break }
+        let .Some(tag) = view else { break }
+        if !place.tags.contains(tag) { return false }
+        continue(i + 1)
+    }
+    if low_sugar && !low_sugar_ok(place) { return false }
+    true
+}
+
+test "green leaf is a strong match for hypertension and diabetes" {
+    let found = find_place("green-leaf")
+    let .Some(place) = found else { assert false; return }
+    let scored = score_place(place, parse_conditions("hypertension,diabetes"), reviews_for(seed_reviews(), "green-leaf"))
+    assert scored.score == 96
+    assert scored.label == "非常適合"
+}
+
+test "sweet shop scores below 50 for diabetes" {
+    let found = find_place("bo-lin-sweet")
+    let .Some(place) = found else { assert false; return }
+    let scored = score_place(place, parse_conditions("diabetes"), reviews_for(seed_reviews(), "bo-lin-sweet"))
+    assert scored.score == 42
+    assert scored.score < 50
+    assert scored.label == "建議謹慎"
+}
+
+test "low sugar intent hides dessert shops" {
+    let found = find_place("bo-lin-sweet")
+    let .Some(place) = found else { assert false; return }
+    assert !place_matches(place, "", [], true)
+    let heard = interpret("有糖尿病，唔好太甜。")
+    assert heard.low_sugar
+    assert heard.reply == "幫你搵緊適合嘅選擇。"
+}
+

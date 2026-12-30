@@ -1,0 +1,20 @@
+namespace kalan_api
+
+pub fn listen_port() -> u16 needs { std.sys.Env } fails { std.Malformed, std.Overflow } {
+    match std.sys.Env.var("KALAN_PORT") {
+        .None => 8090u16
+        .Some(raw) => {
+            let n = std.num.parse_u64(raw.trim())?
+            if n == 0 || n > 65535 { fail std.Malformed { at: 0 } }
+            n.to_u16()
+        }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict, std.Malformed, std.Overflow } {
+    provide { std.sys.Host, Site.Memory, Site.Http.App } {
+        let port = listen_port()?
+        std.sys.Stdio.eprintln("Kalan API http://0.0.0.0:${port}")
+        http.serve_with(port, http.ServeOptions { addr: http.ANY_ADDR }, { _ => .Continue })?
+    }
+}

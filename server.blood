@@ -1,0 +1,431 @@
+namespace kalan_api
+
+// HTTP API for the Kalan demo. Conditions arrive on the request and are not stored.
+// Reviews live in memory and disappear when the process stops.
+
+fn hk_minutes() -> u64 needs { std.sys.Clock } {
+    let dt = std.time.at_offset(std.sys.Clock.wall(), 28800i64)
+    dt.time.hour.to_u64() * 60 + dt.time.minute.to_u64()
+}
+
+fn hk_date() -> str needs { std.sys.Clock } {
+    let dt = std.time.at_offset(std.sys.Clock.wall(), 28800i64)
+    std.time.format_date(dt.date)
+}
+
+fn cors<T>(move body: T) -> http.With<T> {
+    http.With.ok(move body).with_header("Access-Control-Allow-Origin", "*")
+}
+
+fn created_cors<T>(move body: T) -> http.With<T> {
+    http.With.created(move body).with_header("Access-Control-Allow-Origin", "*")
+}
+
+fn tag_codes(tags: Vec<Tag>) -> Vec<str> {
+    let out: Vec<str> = []
+    loop (i: u64 = 0) {
+        if i >= tags.len() { break }
+        if tags.get_cloned(i) is .Some(tag) { out.push(tag_code(tag)) }
+        continue(i + 1)
+    }
+    out
+}
+
+fn review_tag_codes(tags: Vec<ReviewTag>) -> Vec<str> {
+    let out: Vec<str> = []
+    loop (i: u64 = 0) {
+        if i >= tags.len() { break }
+        if tags.get_cloned(i) is .Some(tag) { out.push(review_tag_code(tag)) }
+        continue(i + 1)
+    }
+    out
+}
+
+fn review_tags_of(raw: Vec<str>) -> Vec<ReviewTag> fails { std.Malformed } {
+    let out: Vec<ReviewTag> = []
+    loop (i: u64 = 0) {
+        if i >= raw.len() { break }
+        let item = raw.get_cloned(i) ?? ""
+        let code = item.trim()
+        if code.len() > 0 {
+            if parse_review_tag(code) is .Some(tag) {
+                if !out.contains(tag) { out.push(tag) }
+            } else {
+                fail std.Malformed { at: i }
+            }
+        }
+        continue(i + 1)
+    }
+    out
+}
+
+@derive(std.Json, Eq, Show)
+pub struct HealthBody {
+    pub ok: bool
+    pub service: str
+    pub version: str
+    pub disclaimer: str
+}
+
+@derive(std.Json, Eq, Show)
+pub struct DishOut {
+    pub name: str
+    pub flags: Vec<str>
+    pub note: str
+    pub avoid: bool
+}
+
+@derive(std.Json, Eq, Show)
+pub struct ReviewOut {
+    pub id: str
+    pub place_id: str
+    pub author: str
+    pub tags: Vec<str>
+    pub text: str
+    pub created_at: str
+    pub points: i64
+}
+
+@derive(std.Json, Eq, Show)
+pub struct PlaceOut {
+    pub id: str
+    pub name: str
+    pub mark: str
+    pub area: str
+    pub address: str
+    pub cuisine: str
+    pub distance_m: u64
+    pub walk_minutes: u64
+    pub rating: str
+    pub rating_x10: u64
+    pub review_count: u64
+    pub hours: str
+    pub price: str
+    pub open_now: bool
+    pub tags: Vec<str>
+    pub blurb: str
+    pub score: i64
+    pub label: str
+    pub good: Vec<str>
+    pub watch: Vec<str>
+    pub community: Option<i64>
+}
+
+@derive(std.Json, Eq, Show)
+pub struct PlaceList {
+    pub disclaimer: str
+    pub count: u64
+    pub places: Vec<PlaceOut>
+}
+
+@derive(std.Json, Eq, Show)
+pub struct PlaceDetail {
+    pub place: PlaceOut
+    pub dishes: Vec<DishOut>
+    pub reviews: Vec<ReviewOut>
+}
+
+@derive(std.Json, Eq, Show)
+pub struct GuidanceOut {
+    pub disclaimer: str
+    pub tips: Vec<str>
+}
+
+@derive(std.Json)
+pub struct ReviewIn {
+    pub author: str
+    pub text: str
+    pub tags: Vec<str>
+}
+
+@derive(std.Json)
+pub struct VoiceIn {
+    pub text: str
+}
+
+@derive(std.Json, Eq, Show)
+pub struct VoiceOut {
+    pub query: str
+    pub tags: Vec<str>
+    pub low_sugar: bool
+    pub reply: str
+    pub place_ids: Vec<str>
+}
+
+@derive(Eq, Show, http.Query)
+pub struct PlaceQuery {
+    pub conditions: str = ""
+    pub q: str = ""
+    pub tags: str = ""
+    pub intent: str = ""
+    pub sort: str = "score"
+}
+
+@derive(Eq, Show, http.Query)
+pub struct ConditionQuery {
+    pub conditions: str = ""
+}
+
+fn place_out(place: Place, scored: Score, community: Option<i64>, mins: u64) -> PlaceOut {
+    PlaceOut {
+        id: place.id.clone(),
+        name: place.name.clone(),
+        mark: place.mark.clone(),
+        area: place.area.clone(),
+        address: place.address.clone(),
+        cuisine: place.cuisine.clone(),
+        distance_m: place.distance_m,
+        walk_minutes: walk_minutes(place.distance_m),
+        rating: rating_text(place.rating_x10),
+        rating_x10: place.rating_x10,
+        review_count: place.review_count,
+        hours: place.hours.clone(),
+        price: place.price.clone(),
+        open_now: is_open_at(place, mins),
+        tags: tag_codes(place.tags),
+        blurb: place.blurb.clone(),
+        score: scored.score,
+        label: scored.label.clone(),
+        good: scored.good.clone(),
+        watch: scored.watch.clone(),
+        community,
+    }
+}
+
+fn dishes_out(place: Place, conds: Vec<Condition>) -> Vec<DishOut> {
+    let out: Vec<DishOut> = []
+    loop (i: u64 = 0) {
+        if i >= place.dishes.len() { break }
+        if place.dishes.get_cloned(i) is .Some(dish) {
+            let flags: Vec<str> = []
+            loop (j: u64 = 0) {
+                if j >= dish.flags.len() { break }
+                if dish.flags.get_cloned(j) is .Some(flag) { flags.push(flag_code(flag)) }
+                continue(j + 1)
+            }
+            let avoid = dish_avoid(place, i, conds)
+            out.push(DishOut { name: dish.name, flags, note: dish.note, avoid })
+        }
+        continue(i + 1)
+    }
+    out
+}
+
+fn reviews_out(rows: Vec<Review>) -> Vec<ReviewOut> {
+    let out: Vec<ReviewOut> = []
+    loop (i: u64 = 0) {
+        if i >= rows.len() { break }
+        if rows.get_cloned(i) is .Some(review) { out.push(review_out(review)) }
+        continue(i + 1)
+    }
+    out
+}
+
+fn review_out(review: Review) -> ReviewOut {
+    let points = community_points(review)
+    ReviewOut {
+        id: review.id.clone(),
+        place_id: review.place_id.clone(),
+        author: review.author.clone(),
+        tags: review_tag_codes(review.tags),
+        text: review.text.clone(),
+        created_at: review.created_at.clone(),
+        points,
+    }
+}
+
+fn order_places(mut rows: Vec<PlaceOut>, sort: str) {
+    if sort == "distance" {
+        rows.sort_by { a, b => if a.distance_m != b.distance_m { a.distance_m.cmp(b.distance_m) } else { b.score.cmp(a.score) } }
+        return
+    }
+    if sort == "rating" {
+        rows.sort_by { a, b => if a.rating_x10 != b.rating_x10 { b.rating_x10.cmp(a.rating_x10) } else { a.distance_m.cmp(b.distance_m) } }
+        return
+    }
+    rows.sort_by { a, b => if a.score != b.score { b.score.cmp(a.score) } else { a.distance_m.cmp(b.distance_m) } }
+}
+
+@derive(http.Api)
+pub service Site {
+    @http.get(path: "/health")
+    fn health() -> http.With<HealthBody>
+
+    @http.get(path: "/places")
+    @http.query_struct(query)
+    fn places(query: PlaceQuery) -> http.With<PlaceList>
+
+    @http.get(path: "/places/{id}")
+    @http.query_struct(query)
+    fn place(id: str, query: ConditionQuery) -> http.With<PlaceDetail> fails { std.NotFound }
+
+    @http.post(path: "/places/{id}/reviews", status: 201)
+    @http.body(body)
+    fn add_review(id: str, body: ReviewIn) -> http.With<ReviewOut> fails { std.NotFound, std.Malformed }
+
+    @http.post(path: "/voice")
+    @http.body(body)
+    fn voice(body: VoiceIn) -> http.With<VoiceOut>
+
+    @http.get(path: "/guidance")
+    @http.query_struct(query)
+    fn guidance(query: ConditionQuery) -> http.With<GuidanceOut>
+}
+
+layer Site.Memory: Site needs { std.sys.Clock } {
+    let reviews: std.sync.Shared<std.sync.Mutex<Vec<Review>>> = std.sync.Shared.new_mutex<Vec<Review>>(seed_reviews())
+
+    fn health() -> http.With<HealthBody> {
+        cors(HealthBody { ok: true, service: "kalan-api", version: "0.1.0", disclaimer: DISCLAIMER.clone() })
+    }
+
+    fn places(query: PlaceQuery) -> http.With<PlaceList> {
+        let mins = hk_minutes()
+        let conds = parse_conditions(query.conditions)
+        let tags = parse_tags(query.tags)
+        let low_sugar = query.intent == "lowSugar"
+        let all_reviews = std.sync.Shared.with_mutex(reviews, { ns => ns.clone() })
+        let rows = catalog()
+        let cards: Vec<PlaceOut> = []
+        loop (i: u64 = 0) {
+            if i >= rows.len() { break }
+            if rows.get_cloned(i) is .Some(place) {
+                if place_matches(place, query.q, tags, low_sugar) {
+                    let mine = reviews_for(all_reviews, place.id)
+                    let scored = score_place(place, conds, mine)
+                    let community = community_score(mine)
+                    cards.push(place_out(place, scored, community, mins))
+                }
+            }
+            continue(i + 1)
+        }
+        order_places(mut cards, query.sort)
+        let count = cards.len()
+        cors(PlaceList { disclaimer: DISCLAIMER.clone(), count, places: cards })
+    }
+
+    fn place(id: str, query: ConditionQuery) -> http.With<PlaceDetail> fails { std.NotFound } {
+        let found = find_place(id) ?? fail std.NotFound {}
+        let mins = hk_minutes()
+        let conds = parse_conditions(query.conditions)
+        let all_reviews = std.sync.Shared.with_mutex(reviews, { ns => ns.clone() })
+        let mine = reviews_for(all_reviews, found.id)
+        let scored = score_place(found, conds, mine)
+        let community = community_score(mine)
+        let dishes = dishes_out(found, conds)
+        let written = reviews_out(mine)
+        let card = place_out(found, scored, community, mins)
+        cors(PlaceDetail { place: card, dishes, reviews: written })
+    }
+
+    fn add_review(id: str, body: ReviewIn) -> http.With<ReviewOut> fails { std.NotFound, std.Malformed } {
+        if find_place(id) is .None { fail std.NotFound {} }
+        let text = body.text.trim()
+        if text.len() == 0 { fail std.Malformed { at: 0 } }
+        let tags = review_tags_of(body.tags)?
+        let author = body.author.trim()
+        let who = if author.len() == 0 { "街坊" } else { author }
+        let day = hk_date()
+        let made = std.sync.Shared.with_mutex(reviews, { mut ns =>
+            let n = ns.len() + 1
+            let review = Review {
+                id: "user-${n}",
+                place_id: id.clone(),
+                author: who.clone(),
+                tags: tags.clone(),
+                text: text.clone(),
+                created_at: day.clone(),
+            }
+            ns.push(review.clone())
+            review
+        })
+        created_cors(review_out(made))
+    }
+
+    fn voice(body: VoiceIn) -> http.With<VoiceOut> {
+        let heard = interpret(body.text)
+        let ids: Vec<str> = []
+        let rows = catalog()
+        loop (i: u64 = 0) {
+            if i >= rows.len() { break }
+            if rows.get_cloned(i) is .Some(place) {
+                if place_matches(place, heard.query, heard.tags, heard.low_sugar) {
+                    ids.push(place.id)
+                }
+            }
+            continue(i + 1)
+        }
+        let tags = tag_codes(heard.tags)
+        cors(VoiceOut { query: heard.query, tags, low_sugar: heard.low_sugar, reply: heard.reply, place_ids: ids })
+    }
+
+    fn guidance(query: ConditionQuery) -> http.With<GuidanceOut> {
+        let tips = guidance_tips(parse_conditions(query.conditions))
+        cors(GuidanceOut { disclaimer: DISCLAIMER.clone(), tips })
+    }
+}
+
+priv fn has_id(rows: Vec<PlaceOut>, id: str) -> bool {
+    loop (i: u64 = 0) {
+        if i >= rows.len() { break }
+        if rows.get_cloned(i) is .Some(row) {
+            if row.id == id { return true }
+        }
+        continue(i + 1)
+    }
+    false
+}
+
+priv fn score_of(rows: Vec<PlaceOut>, id: str) -> i64 {
+    loop (i: u64 = 0) {
+        if i >= rows.len() { break }
+        if rows.get_cloned(i) is .Some(row) {
+            if row.id == id { return row.score }
+        }
+        continue(i + 1)
+    }
+    -1
+}
+
+test "places are scored and low sugar hides dessert" {
+    provide { std.sys.Host, Site.Memory, Site.Http.App, http.Call.Loopback } {
+        let api = Site.Http.Client { base: "http://local" }
+        let health = api.health()?
+        assert health.status == 200
+        assert health.body.ok
+        assert health.header("Access-Control-Allow-Origin") == .Some("*")
+        let page = api.places(PlaceQuery { conditions: "hypertension,diabetes", q: "", tags: "", intent: "", sort: "score" })?
+        assert page.body.count == 8
+        assert score_of(page.body.places, "green-leaf") == 96
+        assert score_of(page.body.places, "bo-lin-sweet") < 50
+        let filtered = api.places(PlaceQuery { conditions: "diabetes", q: "", tags: "", intent: "lowSugar", sort: "distance" })?
+        assert filtered.body.count == 7
+        assert !has_id(filtered.body.places, "bo-lin-sweet")
+        let heard = api.voice(VoiceIn { text: "有糖尿病，唔好太甜。" })?
+        assert heard.body.low_sugar
+        assert !has_id_str(heard.body.place_ids, "bo-lin-sweet")
+        let tips = api.guidance(ConditionQuery { conditions: "diabetes" })?
+        assert tips.body.tips.len() == 1
+    }
+}
+
+priv fn has_id_str(rows: Vec<str>, id: str) -> bool {
+    rows.contains(id)
+}
+
+test "a review can be added and an unknown place is 404" {
+    provide { std.sys.Host, Site.Memory, Site.Http.App, http.Call.Loopback } {
+        let api = Site.Http.Client { base: "http://local" }
+        let missing = try api.place("missing", ConditionQuery { conditions: "" })
+        assert missing.is_err()
+        let made = api.add_review("green-leaf", ReviewIn { author: "測試", text: "蒸蛋少鹽，適合媽媽", tags: ["lowSalt", "soft"] })?
+        assert made.status == 201
+        assert made.body.place_id == "green-leaf"
+        assert made.body.tags.len() == 2
+        let detail = api.place("green-leaf", ConditionQuery { conditions: "hypertension" })?
+        assert detail.body.place.score > 85
+        assert detail.body.reviews.len() == 3
+        let bad = try api.add_review("green-leaf", ReviewIn { author: "測試", text: "   ", tags: [] })
+        assert bad.is_err()
+    }
+}
